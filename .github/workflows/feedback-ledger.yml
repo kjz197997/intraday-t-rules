@@ -23,11 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # V1.1：先做语法自检。原来脚本里的噪声正则写成 "+1"（未转义），
-      # re.compile 直接抛 nothing to repeat，脚本一 import 就退出，
-      # 整轮 4~11 秒必红、台账永远停在"尚无反馈"。
+      # V1.2 语法自检：用 ast.parse 只做语法校验，不生成 __pycache__。
+      # 上一版用 python3 -m py_compile，会写出 scripts/__pycache__/*.pyc，
+      # 让后面的 `git status --porcelain` 永远非空：明明台账没变化却进了
+      # commit 分支，结果 "nothing to commit" 报 exit 1，整轮照样红。
       - name: 语法自检
-        run: python3 -m py_compile scripts/fetch_feedback.py
+        run: python3 -c "import ast,pathlib;ast.parse(pathlib.Path('scripts/fetch_feedback.py').read_text(encoding='utf-8'))"
 
       - name: Fetch issues and append to ledger
         env:
@@ -35,15 +36,16 @@ jobs:
           REPO: ${{ github.repository }}
         run: python3 scripts/fetch_feedback.py
 
+      # V1.2：只看台账本身有没有变化，别把别的脏文件（pyc、临时文件）带进 commit 分支。
       - name: Commit if changed
         run: |
           git config user.name "feedback-bot"
           git config user.email "feedback-bot@users.noreply.github.com"
-          if [[ -n "$(git status --porcelain)" ]]; then
+          if [[ -n "$(git status --porcelain -- 反馈台账.md)" ]]; then
             git add 反馈台账.md
             git commit -m "chore: 自动抓取反馈 $(date -u +%Y-%m-%d)"
             git pull --rebase origin "${GITHUB_REF_NAME:-main}"
             git push
           else
-            echo "no change"
+            echo "no change in ledger"
           fi
