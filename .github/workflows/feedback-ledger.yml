@@ -4,6 +4,14 @@ on:
   schedule:
     - cron: '30 8 * * 1-5'   # UTC 08:30 = 北京时间 16:30，仅工作日
   workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/fetch_feedback.py'
+      - '.github/workflows/feedback-ledger.yml'
+
+concurrency:
+  group: feedback-ledger
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -14,11 +22,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # V1.1：先做语法自检。原来脚本里的噪声正则写成 "+1"（未转义），
+      # re.compile 直接抛 nothing to repeat，脚本一 import 就退出，
+      # 整轮 4~11 秒必红、台账永远停在"尚无反馈"。
+      - name: 语法自检
+        run: python3 -m py_compile scripts/fetch_feedback.py
+
       - name: Fetch issues and append to ledger
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: python3 scripts/fetch_feedback.py
+
       - name: Commit if changed
         run: |
           git config user.name "feedback-bot"
@@ -26,6 +42,7 @@ jobs:
           if [[ -n "$(git status --porcelain)" ]]; then
             git add 反馈台账.md
             git commit -m "chore: 自动抓取反馈 $(date -u +%Y-%m-%d)"
+            git pull --rebase origin "${GITHUB_REF_NAME:-main}"
             git push
           else
             echo "no change"
